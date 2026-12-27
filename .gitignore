@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.spec
+*.log
+
+# Personal media and app data must not get into the repository
+*.gif
+*.mp4
+*.webm
+*.mkv
+*.avi
+*.mov
+history.json
+settings.json
+thumbnails/
