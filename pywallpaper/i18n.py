@@ -34,6 +34,7 @@ STRINGS: dict[str, tuple[str, str]] = {
     "file_missing": ("Файл не знайдено", "File not found"),
     "tip_favorite": ("Обране", "Favorite"),
     "tip_remove": ("Прибрати з історії", "Remove from history"),
+    "tab_home": ("Головна", "Home"),
     "tab_history": ("Останні шпалери", "Recent wallpapers"),
     "tab_favorites": ("Обране", "Favorites"),
     "tab_settings": ("Налаштування", "Settings"),
