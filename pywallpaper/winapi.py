@@ -271,6 +271,8 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
 def autostart_command() -> str:
+    if getattr(sys, "frozen", False):  # packaged .exe: there is no main.py to run
+        return f'"{sys.executable}" --tray'
     python = Path(sys.executable)
     pythonw = python.with_name("pythonw.exe")
     main = Path(__file__).resolve().parent.parent / "main.py"

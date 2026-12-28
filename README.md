@@ -51,6 +51,18 @@ PyWallpaper переміщує лише власні вікна (це перев
 - Qt залишає близько двох системних дескрипторів на кожне завантаження відео.
 - Не перевірено: фізичне відключення монітора, зміна основного монітора, роздільності, орієнтації та масштабу DPI в Windows (конфігурації імітувалися), пауза від батареї, перезапуск Провідника, формати WEBM, MKV, AVI, MOV.
 
+## Збірка .exe
+
+```powershell
+python -m pip install pyinstaller
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
+```
+
+Результат: `dist\PyWallpaper\PyWallpaper.exe`. Переносити треба всю теку `dist\PyWallpaper`, а не лише `.exe`.
+
 ## Тести
 
 ```powershell
