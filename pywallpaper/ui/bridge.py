@@ -14,10 +14,12 @@ from .. import winapi
 from ..config import path_key
 from ..controller import Controller
 from ..i18n import STRINGS, language, tr
+from ..music import AUDIO_EXTENSIONS
 
 log = logging.getLogger(__name__)
 
-TOGGLES = ("game_mode", "auto_resume", "pause_on_battery")
+TOGGLES = ("game_mode", "auto_resume", "pause_on_battery", "pause_when_covered", "low_quality_warning",
+           "hotkeys")
 
 
 def monitor_labels(monitors: list[winapi.Monitor]) -> list[tuple[str, str]]:
@@ -36,6 +38,7 @@ def monitor_labels(monitors: list[winapi.Monitor]) -> list[tuple[str, str]]:
 class Bridge(QObject):
     state = Signal(str)   # full interface state as JSON
     toast = Signal(str)
+    progress = Signal(int, int)  # music position and duration
 
     def __init__(self, controller: Controller, window) -> None:
         super().__init__(window)
@@ -46,6 +49,13 @@ class Bridge(QObject):
         self._push_timer = QTimer(self)  # merges bursts of changes into one update
         self._push_timer.setSingleShot(True)
         self._push_timer.timeout.connect(self.push)
+        controller.music.changed.connect(self.schedule)
+        controller.tags.updated.connect(self.schedule)
+        controller.music.progress.connect(self._on_progress)
+
+    def _on_progress(self, position: int, duration: int) -> None:
+        if self.connected:
+            self.progress.emit(position, duration)
 
     def schedule(self, *_args) -> None:
         if self.connected:
@@ -86,6 +96,10 @@ class Bridge(QObject):
             return
         if action in simple:
             simple[action]()
+        elif action.startswith("music_"):
+            self._music(action[6:], value)
+        elif action == "rename":
+            c.library.rename(*value)
         elif action == "apply":
             c.apply(value)
         elif action == "favorite":
@@ -129,10 +143,64 @@ class Bridge(QObject):
             c.set_autostart(bool(value))
         elif name in TOGGLES:
             c.update_setting(name, bool(value))
-        elif name in ("scaling", "monitor", "quality", "fps_limit", "language"):
+        elif name in ("scaling", "monitor", "quality", "fps_limit", "language", "rotate_minutes", "video_volume"):
             c.update_setting(name, value)
             if name == "language":
                 self.window.retranslate()
+
+    def _music(self, action: str, value) -> None:
+        c = self.controller
+        music, library = c.music, c.music_library
+        if action in ("add_files", "add_folder"):
+            if action == "add_files":
+                pattern = " ".join(f"*{ext}" for ext in AUDIO_EXTENSIONS)
+                paths = QFileDialog.getOpenFileNames(self.window, tr("music_add_files"), "",
+                                                     f"{tr('audio_filter')} ({pattern})")[0]
+            else:
+                folder = QFileDialog.getExistingDirectory(self.window, tr("music_add_folder"))
+                paths = [folder] if folder else []
+            library.add(paths)
+            c.tags.start()
+        elif action == "play":
+            music.play(*value)
+        elif action == "toggle":
+            music.toggle()
+        elif action == "step":
+            music.step(int(value))
+        elif action == "seek":
+            music.seek(value)
+        elif action == "volume":
+            music.set_volume(value)
+        elif action == "shuffle":
+            library.shuffle = not library.shuffle
+            library.save()
+        elif action == "repeat":
+            modes = ["off", "all", "one"]
+            library.repeat = modes[(modes.index(library.repeat) + 1) % 3 if library.repeat in modes else 0]
+            library.save()
+        elif action == "like":
+            library.toggle_liked(value)
+        elif action == "remove":
+            if music.current == value:
+                music.stop()
+            library.remove(value)
+        elif action == "new_list":
+            library.create_playlist(str(value))
+        elif action == "delete_list":
+            library.delete_playlist(value)
+        elif action == "toggle_in_list":
+            library.toggle_in_playlist(*value)
+
+    def _music_state(self) -> dict:
+        music, library = self.controller.music, self.controller.music_library
+        url = lambda p: QUrl.fromLocalFile(p).toString() if p else ""
+        return {
+            "tracks": {key: {"title": t.title, "artist": t.artist, "duration": t.duration, "liked": t.liked,
+                             "cover": url(t.cover)} for key, t in library.tracks.items()},
+            "playlists": library.playlists, "current": music.current, "playing": music.playing,
+            "position": music.position, "volume": library.volume, "shuffle": library.shuffle,
+            "repeat": library.repeat,
+        }
 
     # ---- application -> page -------------------------------------------
 
@@ -170,15 +238,19 @@ class Bridge(QObject):
             "targets": [("", tr("target_all"))] + labels,
             "target": engine.target,
             "settings": {name: getattr(settings, name) for name in
-                         TOGGLES + ("scaling", "monitor", "quality", "fps_limit", "exclusions")},
+                         TOGGLES + ("scaling", "monitor", "quality", "fps_limit", "exclusions",
+                                   "rotate_minutes", "video_volume")},
             "choices": {
                 "scaling": [(v, tr(f"scaling_{v}")) for v in ("fill", "fit", "stretch")],
                 "monitor": [("primary", tr("monitor_primary")), ("secondary", tr("monitor_secondary")),
                             ("all", tr("monitor_all"))] + labels,
                 "quality": [(v, tr(f"quality_{v}")) for v in ("auto", "low", "medium", "high")],
                 "fps_limit": [(0, tr("unlimited"))] + [(v, str(v)) for v in (60, 30, 24, 15)],
+                "rotate_minutes": [(0, tr("off"))] + [(v, tr("minutes", count=v)) for v in (10, 30, 60)],
+                "video_volume": [(0, tr("off")), (25, "25%"), (50, "50%"), (100, "100%")],
             },
             "autostart": winapi.autostart_enabled(),
+            "music": self._music_state(),
             "storage": str(c.storage_path),
         }
 

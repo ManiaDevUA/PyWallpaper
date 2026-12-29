@@ -11,6 +11,8 @@ from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
 
+from .config import IMAGE_EXTENSIONS
+
 log = logging.getLogger(__name__)
 
 SIZE = QSize(480, 270)
@@ -71,8 +73,9 @@ class Thumbnailer(QObject):
         if self._path or self._suspended or not self._queue:
             return
         self._path = self._queue.pop(0)
-        if self._path.lower().endswith(".gif"):
+        if self._path.lower().endswith((".gif",) + IMAGE_EXTENSIONS):
             reader = QImageReader(self._path)
+            reader.setAutoTransform(True)
             self._finish(reader.read())
             return
         self._player = QMediaPlayer(self)

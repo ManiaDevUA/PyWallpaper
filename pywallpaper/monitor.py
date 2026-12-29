@@ -78,6 +78,7 @@ class GameDetector:
 class SystemMonitor(QObject):
     game_changed = Signal(bool, str)
     battery_changed = Signal(bool)
+    covered_changed = Signal(object)  # set of monitor names
 
     def __init__(self, settings: Settings, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -98,6 +99,7 @@ class SystemMonitor(QObject):
     def poll(self) -> None:
         try:
             self._poll_game()
+            self.covered_changed.emit(winapi.covered_monitors() if self.settings.pause_when_covered else set())
             battery = winapi.on_battery()
             if battery != self.battery:
                 self.battery = battery

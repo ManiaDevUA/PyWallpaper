@@ -17,3 +17,5 @@ dist/
 history.json
 settings.json
 thumbnails/
+build/
+dist*/

@@ -86,6 +86,8 @@ SHGetKnownFolderPath = _proto(shell32, "SHGetKnownFolderPath", ctypes.c_long, ct
 CoTaskMemFree = _proto(ole32, "CoTaskMemFree", None, ctypes.c_void_p)
 SHQueryUserNotificationState = _proto(shell32, "SHQueryUserNotificationState", ctypes.c_long,
                                       ctypes.POINTER(ctypes.c_int))
+DwmGetWindowAttribute = _proto(dwmapi, "DwmGetWindowAttribute", ctypes.c_long, HWND, DWORD,
+                               ctypes.c_void_p, DWORD)
 DwmSetWindowAttribute = _proto(dwmapi, "DwmSetWindowAttribute", ctypes.c_long, HWND, DWORD,
                                ctypes.c_void_p, DWORD)
 
@@ -191,6 +193,24 @@ def refresh_desktop(host: int) -> None:
     if window_exists(host):
         # RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW
         RedrawWindow(host, None, None, 0x0185)
+
+
+def covered_monitors() -> set[str]:
+    """Monitors whose desktop is hidden by another program's maximized window (read-only check)."""
+    found: set[str] = set()
+
+    @WNDENUMPROC
+    def callback(hwnd, _param):
+        if IsWindowVisible(hwnd) and IsZoomed(hwnd) and not IsIconic(hwnd) and not owned_by_us(hwnd):
+            cloaked = DWORD()  # windows on other virtual desktops are "visible" but cloaked
+            DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+            monitor = _monitor_info(MonitorFromWindow(hwnd, 2))
+            if monitor and not cloaked.value:
+                found.add(monitor.name)
+        return True
+
+    EnumWindows(callback, 0)
+    return found
 
 
 def restore_foreground(previous: int, wallpapers: set[int]) -> None:

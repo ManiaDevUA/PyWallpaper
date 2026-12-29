@@ -7,12 +7,13 @@
 <style>
 :root{--a:#8b7bff;--b:#42d9c8;--text:#eef0fb;--mute:#9599b5;--line:rgba(255,255,255,.09);--glass:rgba(255,255,255,.045)}
 *{box-sizing:border-box;margin:0;padding:0}
+body{grid-template-rows:minmax(0,1fr) auto!important}
 body{font:14px "Segoe UI",system-ui,sans-serif;color:var(--text);background:radial-gradient(ellipse 60% 45% at 45% -5%,rgba(106,76,255,.28),transparent),radial-gradient(ellipse 45% 50% at 100% 105%,rgba(31,184,168,.22),transparent),#0b0c14;height:100vh;display:grid;grid-template-columns:200px 1fr;overflow:hidden;user-select:none}
 button,select,input{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none}
 button:disabled{opacity:.4;cursor:default}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--b);outline-offset:2px}
-aside{border-right:1px solid var(--line);background:rgba(255,255,255,.02);padding:22px 14px;display:flex;flex-direction:column;gap:6px}
+aside{grid-row:1/3;border-right:1px solid var(--line);background:rgba(255,255,255,.02);padding:22px 14px;display:flex;flex-direction:column;gap:6px}
 .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;padding:0 6px 18px}
 .logo i{width:34px;height:34px;border-radius:11px;background:linear-gradient(135deg,var(--a),var(--b));display:grid;place-items:center;font-style:normal;font-size:13px}
 .nav{text-align:left;padding:11px 14px;border-radius:12px;color:var(--mute);transition:.18s}
@@ -69,6 +70,31 @@ select,input{background:#1b1c2e;border:1px solid var(--line);border-radius:10px;
 .chip button{width:20px;color:var(--mute)}
 .empty{color:var(--mute);padding:36px;text-align:center}
 ::-webkit-scrollbar{width:8px}
+#player{grid-column:2;display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,1.4fr) auto;gap:16px;align-items:center;padding:10px 20px;border-top:1px solid var(--line);background:rgba(16,17,30,.94)}
+#player[hidden]{display:none}
+.now,.track{display:flex;align-items:center;gap:10px;min-width:0}
+.cover{width:42px;height:42px;border-radius:9px;flex:none;background:linear-gradient(135deg,var(--a),var(--b));display:grid;place-items:center;overflow:hidden}
+.cover img{width:100%;height:100%;object-fit:cover}
+.meta{min-width:0;flex:1;text-align:left}
+.meta b,.meta small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta small,.time{color:var(--mute);font-size:12px}
+.mid{display:flex;flex-direction:column;align-items:center;gap:4px}
+.mid .keys{display:flex;gap:6px;align-items:center}
+.mid .ctl{height:34px;min-width:34px}
+.seek{display:flex;align-items:center;gap:8px;width:100%}
+input[type=range]{accent-color:var(--a);padding:0;border:0;background:none}
+.seek input{flex:1}
+.on-mode{color:var(--b)}
+.track{padding:7px 10px;border-radius:12px}
+.track:hover{background:var(--glass)}
+.track.on{background:rgba(139,123,255,.16)}
+.track .meta{cursor:pointer}
+.track button.act{width:30px;height:30px;border-radius:8px}
+.track button.act:hover{background:rgba(255,255,255,.12)}
+.track select{width:150px;padding:4px 6px;font-size:12px}
+.lists{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;align-items:center}
+.lists .btn.on{background:var(--a)}
+#search,#msearch{width:100%;margin-bottom:12px}
 ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:4px}
 #toast{position:fixed;right:18px;bottom:18px;max-width:460px;background:#3a2030;border:1px solid #a44a66;border-radius:12px;padding:12px 16px;white-space:pre-line}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -77,10 +103,11 @@ select,input{background:#1b1c2e;border:1px solid var(--line);border-radius:10px;
 <body>
 <aside></aside>
 <main></main>
+<footer id="player" hidden></footer>
 <div id="toast" role="alert" hidden></div>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
 <script>
-let S = null, view = "home", py = null, toastTimer = 0;
+let S = null, view = "home", py = null, toastTimer = 0, list = "all", query = "", renaming = null, seeking = false;
 const $ = s => document.querySelector(s);
 const esc = v => String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const send = (action, value = null) => py.call(action, JSON.stringify(value));
@@ -88,11 +115,17 @@ const options = (list, current) => list.map(([v, label]) =>
   `<option value="${esc(v)}" ${String(v) === String(current) ? "selected" : ""}>${esc(label)}</option>`).join("");
 const img = (url, fallback) => url ? `<img src="${esc(url)}" alt="">` : `<span>${esc(fallback)}</span>`;
 
+const matches = text => text.toLowerCase().includes(query.toLowerCase());
+const time = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+
 function tiles(list, kind, empty) {
   if (!S[list].length) return `<div class="empty">${esc(empty)}</div>`;
-  return `<div class="grid">${S[list].map((x, i) => `<div class="tile ${x.active ? "on" : ""}" title="${esc(x.path)}">
+  const shown = S[list].map((x, i) => [x, i]).filter(([x]) => matches(x.name));
+  if (!shown.length) return `<div class="empty">${esc(S.s.nothing_found)}</div>`;
+  return `<div class="grid">${shown.map(([x, i]) => `<div class="tile ${x.active ? "on" : ""}" title="${esc(x.path)}">
     <button class="thumb" data-act="apply" data-list="${list}" data-i="${i}" aria-label="${esc(x.name)}">${img(x.thumb, x.missing ? S.s.file_missing : S.s.no_preview)}</button>
-    <div class="foot"><p>${esc(x.name)}</p>
+    <div class="foot">${renaming === x.path ? `<input id="newname" data-path="${esc(x.path)}" value="${esc(x.name)}" style="flex:1;min-width:0;padding:3px 6px">` : `<p>${esc(x.name)}</p>`}
+    <button data-act="start_rename" data-list="${list}" data-i="${i}" title="${esc(S.s.rename)}">✎</button>
     <button data-act="favorite" data-list="${list}" data-i="${i}" title="${esc(S.s.tip_favorite)}">${x.fav ? "★" : "☆"}</button>
     ${kind === "history" ? `<button data-act="remove" data-list="${list}" data-i="${i}" title="${esc(S.s.tip_remove)}">✕</button>` : ""}</div></div>`).join("")}</div>`;
 }
@@ -106,15 +139,15 @@ function home() {
     <button class="ctl" data-act="stop" title="${esc(S.s.stop)}" aria-label="${esc(S.s.stop)}" ${S.canStop ? "" : "disabled"}>■</button>
     <button class="ctl" data-act="next" title="${esc(S.s.next)}" aria-label="${esc(S.s.next)}">⏭</button>
     <button class="ctl fav" data-act="favorite_current" title="${esc(h.fav ? S.s.favorite_on : S.s.favorite_add)}" aria-label="${esc(S.s.tip_favorite)}" ${h.path ? "" : "disabled"}>${h.fav ? "★" : "☆"}</button>
-    </div></section><h2>${esc(S.s.tab_history)}</h2>${tiles("history", "history", S.s.history_empty)}`;
+    </div></section><h2>${esc(S.s.tab_history)}</h2>${searchBox("search")}${tiles("history", "history", S.s.history_empty)}`;
 }
 
 function settings() {
   const c = S.settings, s = S.s;
   const sw = (key, on, label) => `<div class="row">${esc(label)}<button class="sw" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-act="toggle" data-key="${key}"></button></div>`;
   const sel = (key, label) => `<div class="row">${esc(label)}<select data-key="${key}">${options(S.choices[key], c[key])}</select></div>`;
-  return `<div class="panel"><h2>${esc(s.behaviour)}</h2>${["game_mode", "auto_resume", "pause_on_battery"].map(k => sw(k, c[k], s[k])).join("")}${sw("autostart", S.autostart, s.autostart)}</div>
-  <div class="panel"><h2>${esc(s.image)}</h2>${sel("scaling", s.scaling)}${sel("monitor", s.monitor)}${sel("quality", s.quality)}${sel("fps_limit", s.fps_limit)}<p class="note">${esc(s.fps_note)}</p></div>
+  return `<div class="panel"><h2>${esc(s.behaviour)}</h2>${["game_mode", "auto_resume", "pause_on_battery", "pause_when_covered", "low_quality_warning", "hotkeys"].map(k => sw(k, c[k], s[k])).join("")}${sw("autostart", S.autostart, s.autostart)}</div>
+  <div class="panel"><h2>${esc(s.image)}</h2>${sel("scaling", s.scaling)}${sel("monitor", s.monitor)}${sel("quality", s.quality)}${sel("fps_limit", s.fps_limit)}${sel("rotate_minutes", s.rotate_minutes)}${sel("video_volume", s.video_volume)}<p class="note">${esc(s.fps_note)}</p></div>
   <div class="panel"><h2>${esc(s.storage)}</h2><p class="note">${esc(s.storage_note)}</p><input class="path" readonly value="${esc(S.storage)}">
     <div class="buttons"><button class="btn" data-act="storage_choose">${esc(s.storage_choose)}</button><button class="btn" data-act="storage_open">${esc(s.storage_open)}</button><button class="btn" data-act="storage_default">${esc(s.storage_default)}</button></div></div>
   <div class="panel"><h2>${esc(s.exclusions)}</h2><p class="note">${esc(s.exclusions_hint)}</p>
@@ -122,20 +155,72 @@ function settings() {
     <div class="buttons"><input id="excl" placeholder="${esc(s.exclusions_input)}" size="34"><button class="btn" data-act="exclusion_add">${esc(s.button_add)}</button></div></div>`;
 }
 
+const searchBox = id => `<input id="${id}" type="search" placeholder="${esc(S.s.search)}" value="${esc(query)}">`;
+
+function keysOf(source) {
+  const m = S.music;
+  if (source === "liked") return Object.keys(m.tracks).filter(k => m.tracks[k].liked);
+  if (source.startsWith("list:")) return m.playlists[source.slice(5)] || [];
+  return Object.keys(m.tracks);
+}
+const cover = t => `<div class="cover">${t && t.cover ? `<img src="${esc(t.cover)}" alt="">` : "♪"}</div>`;
+
+function music() {
+  const m = S.music, s = S.s;
+  if (list.startsWith("list:") && !(list.slice(5) in m.playlists)) list = "all";
+  const names = Object.keys(m.playlists);
+  const tab = (id, label) => `<button class="btn ${list === id ? "on" : ""}" data-source="${esc(id)}">${esc(label)}</button>`;
+  const keys = keysOf(list).filter(k => m.tracks[k] && matches(m.tracks[k].title + " " + m.tracks[k].artist));
+  return `<div class="lists">${tab("all", s.music_all)}${tab("liked", s.music_liked)}${names.map(n => tab("list:" + n, n)).join("")}
+      <input id="newlist" placeholder="${esc(s.music_new_list)}"><button class="btn" data-act="new_list">＋</button>
+      ${list.startsWith("list:") ? `<button class="btn" data-act="delete_list">${esc(s.music_delete_list)}</button>` : ""}</div>
+    <div class="lists"><button class="primary" data-act="music_add_files">${esc(s.music_add_files)}</button><button class="btn" data-act="music_add_folder">${esc(s.music_add_folder)}</button></div>
+    ${searchBox("msearch")}
+    ${keys.length ? keys.map(k => { const t = m.tracks[k]; return `<div class="track ${m.current === k ? "on" : ""}">
+      ${cover(t)}<button class="meta" data-track="${esc(k)}"><b>${esc(t.title)}</b><small>${esc(t.artist)}</small></button>
+      <span class="time">${t.duration ? time(t.duration) : ""}</span>
+      <button class="act" data-act="like" data-key-id="${esc(k)}" title="${esc(s.music_liked)}">${t.liked ? "♥" : "♡"}</button>
+      ${names.length ? `<select data-add="${esc(k)}"><option value="">${esc(s.music_to_list)}</option>${names.map(n => `<option value="${esc(n)}">${m.playlists[n].includes(k) ? "✓ " : ""}${esc(n)}</option>`).join("")}</select>` : ""}
+      <button class="act" data-act="forget" data-key-id="${esc(k)}" title="${esc(s.music_remove)}">✕</button></div>`; }).join("")
+    : `<div class="empty">${esc(Object.keys(m.tracks).length ? s.nothing_found : s.music_empty)}</div>`}`;
+}
+
+function renderPlayer() {
+  const m = S.music, s = S.s, t = m.tracks[m.current], bar = $("#player");
+  bar.hidden = !Object.keys(m.tracks).length;
+  if (bar.hidden) return;
+  const btn = (act, label, text, cls = "") => `<button class="ctl ${cls}" data-act="${act}" title="${esc(label)}" aria-label="${esc(label)}">${text}</button>`;
+  bar.innerHTML = `<div class="now">${cover(t)}<div class="meta"><b>${esc(t ? t.title : s.music_nothing)}</b><small>${esc(t ? t.artist : "")}</small></div></div>
+    <div class="mid"><div class="keys">${btn("music_shuffle", s.music_shuffle, "⇄", m.shuffle ? "on-mode" : "")}${btn("music_prev", s.music_prev, "⏮")}
+      ${btn("music_toggle", m.playing ? s.pause : s.play, m.playing ? "❚❚" : "▶", "main")}${btn("music_next", s.music_next, "⏭")}
+      ${btn("music_repeat", s.music_repeat, m.repeat === "one" ? "↻1" : "↻", m.repeat !== "off" ? "on-mode" : "")}</div>
+      <div class="seek"><span class="time" id="pos">${time(m.position)}</span><input type="range" id="seek" min="0" max="${t ? t.duration : 0}" value="${m.position}" aria-label="seek"><span class="time" id="len">${time(t ? t.duration : 0)}</span></div></div>
+    <input type="range" id="volume" min="0" max="100" value="${m.volume}" title="${esc(s.music_volume)}" aria-label="${esc(s.music_volume)}">`;
+}
+
 function render() {
   if (!S) return;
   const main = $("main"), input = $("#excl");
-  const keep = input && {value: input.value, focus: document.activeElement === input}, scroll = main.scrollTop;
+  const scroll = main.scrollTop, active = document.activeElement;
+  // Fields being typed into survive a re-render.
+  const typed = ["excl", "newlist", "newname", "search", "msearch"].map(id => $("#" + id)).filter(Boolean)
+    .map(el => ({id: el.id, value: el.value, focus: el === active, at: el.selectionStart}));
   document.documentElement.lang = S.lang;
   $("aside").innerHTML = `<div class="logo"><i>▶</i>PyWallpaper</div>
-    ${[["home", "tab_home"], ["fav", "tab_favorites"], ["set", "tab_settings"]].map(([v, k]) => `<button class="nav ${view === v ? "on" : ""}" data-view="${v}">${esc(S.s[k])}</button>`).join("")}
+    ${[["home", "tab_home"], ["fav", "tab_favorites"], ["music", "tab_music"], ["set", "tab_settings"]].map(([v, k]) => `<button class="nav ${view === v ? "on" : ""}" data-view="${v}">${esc(S.s[k])}</button>`).join("")}
     <div class="lang">${["uk", "en"].map(l => `<button class="${S.lang === l ? "on" : ""}" data-lang="${l}">${l === "uk" ? "УКР" : "ENG"}</button>`).join("")}</div>`;
-  const title = {home: S.s.tab_home, fav: S.s.tab_favorites, set: S.s.tab_settings}[view];
-  main.innerHTML = `<header><h1>${esc(title)}</h1><label>${esc(S.s.target)} <select data-key="target">${options(S.targets, S.target)}</select></label>
+  const title = {music: S.s.tab_music, home: S.s.tab_home, fav: S.s.tab_favorites, set: S.s.tab_settings}[view];
+  main.innerHTML = view === "music" ? `<header><h1>${esc(title)}</h1></header>${music()}` : `<header><h1>${esc(title)}</h1><label>${esc(S.s.target)} <select data-key="target">${options(S.targets, S.target)}</select></label>
     <button class="primary" data-act="add">${esc(S.s.add)}</button></header>
-    ${view === "home" ? home() : view === "fav" ? tiles("favorites", "favorites", S.s.favorites_empty) : settings()}`;
+    ${view === "home" ? home() : view === "fav" ? searchBox("search") + tiles("favorites", "favorites", S.s.favorites_empty) : settings()}`;
   main.scrollTop = scroll;
-  if (keep && $("#excl")) { $("#excl").value = keep.value; if (keep.focus) $("#excl").focus(); }
+  for (const k of typed) {
+    const el = $("#" + k.id);
+    if (!el) continue;
+    el.value = k.value;
+    if (k.focus) { el.focus(); el.setSelectionRange(k.at, k.at); }
+  }
+  renderPlayer();
 }
 
 function addExclusion() {
@@ -148,7 +233,16 @@ document.addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b || !S) return;
   const d = b.dataset;
-  if (d.view) { view = d.view; $("main").scrollTop = 0; render(); }
+  if (d.view) { view = d.view; query = ""; renaming = null; for (const id of ["search", "msearch"]) if ($("#" + id)) $("#" + id).value = ""; $("main").scrollTop = 0; render(); }
+  else if (d.source) { list = d.source; render(); }
+  else if (d.track) send("music_play", [d.track, list]);
+  else if (d.act === "start_rename") { renaming = S[d.list][d.i].path; if ($("#newname")) $("#newname").remove(); render(); $("#newname").focus(); $("#newname").select(); }
+  else if (d.act === "like") send("music_like", d.keyId);
+  else if (d.act === "forget") send("music_remove", d.keyId);
+  else if (d.act === "music_prev") send("music_step", -1);
+  else if (d.act === "music_next") send("music_step", 1);
+  else if (d.act === "new_list") { send("music_new_list", $("#newlist").value); $("#newlist").value = ""; }
+  else if (d.act === "delete_list") send("music_delete_list", list.slice(5));
   else if (d.lang) send("set", ["language", d.lang]);
   else if (d.act === "apply" || d.act === "favorite" || d.act === "remove") send(d.act, S[d.list][d.i].path);
   else if (d.act === "toggle") send("set", [d.key, !(d.key === "autostart" ? S.autostart : S.settings[d.key])]);
@@ -156,11 +250,25 @@ document.addEventListener("click", e => {
   else if (d.act === "exclusion_add") addExclusion();
   else if (d.act) send(d.act);
 });
+document.addEventListener("input", e => {
+  const el = e.target;
+  if (el.id === "search" || el.id === "msearch") { query = el.value; render(); }
+  else if (el.id === "volume") send("music_volume", Number(el.value));
+  else if (el.id === "seek") { seeking = true; $("#pos").textContent = time(Number(el.value)); }
+});
 document.addEventListener("change", e => {
+  if (e.target.id === "seek") { seeking = false; send("music_seek", Number(e.target.value)); return; }
+  if (e.target.dataset.add) { if (e.target.value) send("music_toggle_in_list", [e.target.value, e.target.dataset.add]); return; }
   const key = e.target.dataset.key;
   if (!key) return;
-  const value = key === "fps_limit" ? Number(e.target.value) : e.target.value;
+  const value = ["fps_limit", "rotate_minutes", "video_volume"].includes(key) ? Number(e.target.value) : e.target.value;
   send(key === "target" ? "target" : "set", key === "target" ? value : [key, value]);
+});
+document.addEventListener("keydown", e => {
+  if (e.target.id === "newname" && (e.key === "Enter" || e.key === "Escape")) {
+    if (e.key === "Enter") send("rename", [e.target.dataset.path, e.target.value]);
+    renaming = null; e.target.remove(); render();
+  } else if (e.key === "Enter" && e.target.id === "newlist") { send("music_new_list", e.target.value); e.target.value = ""; }
 });
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "excl") addExclusion(); });
 document.addEventListener("dragstart", e => e.preventDefault());
@@ -168,6 +276,12 @@ document.addEventListener("dragstart", e => e.preventDefault());
 new QWebChannel(qt.webChannelTransport, channel => {
   py = channel.objects.bridge;
   py.state.connect(json => { S = JSON.parse(json); render(); });
+  py.progress.connect((position, duration) => {
+    if (seeking || !$("#seek")) return;
+    S.music.position = position;
+    $("#seek").max = duration; $("#seek").value = position;
+    $("#pos").textContent = time(position); $("#len").textContent = time(duration);
+  });
   py.toast.connect(text => {
     $("#toast").textContent = text;
     $("#toast").hidden = false;

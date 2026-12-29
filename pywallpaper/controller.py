@@ -13,6 +13,7 @@ from .config import (Library, Settings, copy_storage, data_dir, default_storage,
                      prepare_storage)
 from .i18n import set_language, tr
 from .monitor import SystemMonitor
+from .music import MusicLibrary, MusicPlayer, TagScanner
 from .stage import Stage
 from .thumbnails import Thumbnailer
 
@@ -23,6 +24,7 @@ class Controller(QObject):
     changed = Signal()
     library_changed = Signal()
     error = Signal(str)
+    hotkeys_changed = Signal(bool)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -42,6 +44,18 @@ class Controller(QObject):
         self.monitor = SystemMonitor(self.settings, self)
         self.thumbnails = Thumbnailer(storage / "thumbnails", self)
         self.game_process = ""
+        self.music_library = MusicLibrary(storage / "music.json")
+        self.music_library.writable = not self.storage_error
+        self.music = MusicPlayer(self.music_library, self)
+        self.tags = TagScanner(self.music_library, storage / "covers", self)
+        self.music.failed.connect(
+            lambda path: self.error.emit(f"{os.path.basename(path)}: {tr('err_track')}"))
+        self.music.changed.connect(self._update_sound)
+        self.engine.changed.connect(self._update_sound)
+        self._covered = False
+        self.monitor.covered_changed.connect(self._on_covered)
+        self._rotation = QTimer(self)
+        self._rotation.timeout.connect(self._rotate)
 
         self.engine.changed.connect(self.changed)
         self.engine.applied.connect(self._on_applied)
@@ -56,6 +70,8 @@ class Controller(QObject):
     def start(self) -> None:
         self.monitor.start()
         self._autosave.start()
+        self._apply_rotation()
+        self.tags.start()
         if not self.library.stopped:
             self.engine.restore()
 
@@ -64,6 +80,9 @@ class Controller(QObject):
         self._autosave.stop()
         self.save_position()
         self.thumbnails.shutdown()
+        self._rotation.stop()
+        self.music_library.save()
+        self.music.stop()
         self.engine.shutdown()
 
     # ---- commands ------------------------------------------------------
@@ -142,6 +161,10 @@ class Controller(QObject):
             new.entries, new.current, new.assignments = old.entries, old.current, old.assignments
         self.library = self.engine.library = new
         self.thumbnails.set_cache(target / "thumbnails")
+        self.music_library.path = target / "music.json"
+        self.music_library.writable = True
+        self.music_library.save()
+        self.tags.covers = target / "covers"
         self.settings.storage_dir = folder
         self.settings.save(self.settings_path)
         self.storage_error = ""
@@ -166,6 +189,14 @@ class Controller(QObject):
             self._on_battery(self.monitor.battery)
         elif name == "game_mode":
             self.monitor.poll()
+        elif name == "hotkeys":
+            self.hotkeys_changed.emit(value)
+        elif name == "rotate_minutes":
+            self._apply_rotation()
+        elif name == "video_volume":
+            self._update_sound()
+        elif name == "pause_when_covered":
+            self.monitor.poll()
         elif name == "auto_resume" and value:
             self.changed.emit()
 
@@ -180,6 +211,57 @@ class Controller(QObject):
 
     def _on_applied(self, path: str) -> None:
         self.library_changed.emit()
+        self._update_sound()
+        self._warn_low_quality(path)
+
+    def _warn_low_quality(self, path: str) -> None:
+        if not self.settings.low_quality_warning:
+            return
+        for engine in self.engine.engines.values():
+            source = engine.current
+            if source and engine.path == path and source.size.isValid() and engine.surfaces:
+                left, top, right, bottom = engine.surfaces[0].monitor_rect
+                width, height = source.size.width(), source.size.height()
+                if max((right - left) / width, (bottom - top) / height) > 1.6:
+                    self.error.emit(tr("low_quality", width=width, height=height,
+                                       screen_width=right - left, screen_height=bottom - top))
+                return
+
+    def _update_sound(self) -> None:
+        """Only the wallpaper shown in the interface may be heard, and never over the music."""
+        audible = self.engine.focused()
+        for engine in self.engine.engines.values():
+            source = engine.current
+            if source is not None and hasattr(source, "set_volume"):
+                source.set_volume(self.settings.video_volume
+                                  if engine is audible and not self.music.playing else 0)
+
+    def _on_covered(self, covered: set) -> None:
+        rects = {s.monitor_rect for e in self.engine.engines.values() for s in e.surfaces}
+        names = {m.name for m in winapi.monitors() if m.rect in rects}
+        hidden = bool(names) and names <= covered
+        if hidden != self._covered:
+            self._covered = hidden
+            self.engine.set_reason("covered", hidden)
+
+    def _apply_rotation(self) -> None:
+        if self.settings.rotate_minutes > 0:
+            self._rotation.start(self.settings.rotate_minutes * 60_000)
+        else:
+            self._rotation.stop()
+
+    def _rotate(self) -> None:
+        """Next favorite (or history entry) while the wallpaper is really on screen."""
+        if self.engine.state != "playing":
+            return
+        entries = self.library.favorites()
+        if len(entries) < 2:
+            entries = self.library.history()[::-1]
+        paths = [e.path for e in entries if os.path.isfile(e.path)]
+        if len(paths) > 1:
+            current = self.engine.path
+            index = paths.index(current) + 1 if current in paths else 0
+            self.apply(paths[index % len(paths)])
 
     def _on_failed(self, path: str, message: str) -> None:
         self.error.emit(f"{os.path.basename(path)}: {tr(message)}")

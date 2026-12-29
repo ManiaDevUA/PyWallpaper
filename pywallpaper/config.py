@@ -14,7 +14,8 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 VIDEO_EXTENSIONS = (".mp4", ".webm", ".mkv", ".avi", ".mov")
-SUPPORTED_EXTENSIONS = (".gif",) + VIDEO_EXTENSIONS
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+SUPPORTED_EXTENSIONS = (".gif",) + VIDEO_EXTENSIONS + IMAGE_EXTENSIONS
 HISTORY_LIMIT = 40
 
 DEFAULT_EXCLUSIONS = [
@@ -109,6 +110,11 @@ class Settings:
     monitor: str = "primary"  # primary | secondary | all | device name
     software_decoding: bool = False
     language: str = "uk"
+    pause_when_covered: bool = True
+    low_quality_warning: bool = True
+    hotkeys: bool = True
+    rotate_minutes: int = 0  # 0 = wallpapers do not change by themselves
+    video_volume: int = 0  # sound of video wallpapers, off by default
     storage_dir: str = ""  # empty = Videos\\PyWallpaper
     exclusions: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUSIONS))
 
@@ -134,10 +140,11 @@ class Entry:
     favorite: bool = False
     in_history: bool = True
     position: int = 0  # ms for video, frame number for GIF
+    title: str = ""  # name chosen by the user; the file is not renamed
 
     @property
     def name(self) -> str:
-        return Path(self.path).name
+        return self.title or Path(self.path).name
 
 
 class Library:
@@ -188,6 +195,12 @@ class Library:
         self.stopped = False
         self._trim()
         self.save()
+
+    def rename(self, path: str, title: str) -> None:
+        entry = self.get(path)
+        if entry:
+            entry.title = title.strip()[:120]
+            self.save()
 
     def toggle_favorite(self, path: str) -> bool:
         entry = self._ensure(path)

@@ -108,6 +108,8 @@ class MainWindow(QMainWindow):
                 self._action(tr("tray_open"), self.open_window), self.tray_pause,
                 self._action(tr("tray_next"), self.controller.next),
                 self._action(tr("tray_stop"), self.controller.stop), None,
+                self._action(tr("tray_music"), self.controller.music.toggle),
+                self._action(tr("tray_music_next"), lambda: self.controller.music.step(1)), None,
                 self._action(tr("tray_quit"), self.exit_app)):
             menu.addSeparator() if action is None else menu.addAction(action)
         self.tray.setContextMenu(menu)
@@ -132,6 +134,8 @@ class MainWindow(QMainWindow):
             reasons = engine.focused().reasons
             if "game" in reasons:
                 text += tr("reason_game", name=self.controller.game_process or tr("full_screen"))
+            elif "covered" in reasons:
+                text += tr("reason_covered")
             elif "battery" in reasons:
                 text += tr("reason_battery")
         return text

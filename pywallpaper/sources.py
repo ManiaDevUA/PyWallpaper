@@ -12,7 +12,9 @@ import time
 
 from PySide6.QtCore import QObject, QSize, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage, QImageReader, QMovie
-from PySide6.QtMultimedia import QMediaMetaData, QMediaPlayer, QVideoFrame, QVideoSink
+from PySide6.QtMultimedia import QAudioOutput, QMediaMetaData, QMediaPlayer, QVideoFrame, QVideoSink
+
+from .config import IMAGE_EXTENSIONS
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +49,7 @@ class Source(QObject):
         self.limiter = FrameLimiter()
         self.target: QVideoSink | None = None
         self.is_ready = False
+        self.size = QSize()  # size of the media in pixels
         self._done = False
         self._timeout = QTimer(self)
         self._timeout.setSingleShot(True)
@@ -72,6 +75,7 @@ class VideoSource(Source):
         self.first_frame: QVideoFrame | None = None
         self.source_fps = 0.0
         self.direct = False
+        self.audio: QAudioOutput | None = None
         self._started = False
         self._frames_seen = 0
 
@@ -122,6 +126,7 @@ class VideoSource(Source):
             if early and self._frames_seen < 90:
                 return
             self.first_frame = QVideoFrame(frame)
+            self.size = frame.size()
             self._succeed()
         elif self.target is not None and not self.direct and self.limiter.allow():
             self.target.setVideoFrame(frame)
@@ -154,6 +159,21 @@ class VideoSource(Source):
     def pause(self) -> None:
         if self.player:
             self.player.pause()
+
+    def set_volume(self, volume: int) -> None:
+        """Sound is decoded only while the volume is above zero."""
+        if not self.player:
+            return
+        if volume <= 0:
+            if self.audio:
+                self.player.setAudioOutput(None)
+                self.audio.deleteLater()
+                self.audio = None
+            return
+        if not self.audio:
+            self.audio = QAudioOutput(self)
+            self.player.setAudioOutput(self.audio)
+        self.audio.setVolume(volume / 100)
 
     def restart(self) -> None:
         if self.player:
@@ -205,6 +225,7 @@ class GifSource(Source):
                 if not movie.jumpToNextFrame():
                     break
         self.movie = movie
+        self.size = size
         self._succeed()
 
     def activate(self, sink: QVideoSink, _output: QObject, fps_cap: int) -> None:
@@ -262,6 +283,57 @@ class GifSource(Source):
         self.deleteLater()
 
 
+class ImageSource(Source):
+    """A still picture: one frame, no timers."""
+
+    def __init__(self, path: str, position: int, parent: QObject | None = None,
+                 max_size: QSize | None = None) -> None:
+        super().__init__(path, 0, parent)
+        self.max_size = max_size
+        self.image = QImage()
+
+    def prepare(self) -> None:
+        reader = QImageReader(self.path)
+        reader.setAutoTransform(True)
+        image = reader.read()
+        if image.isNull():
+            self._fail("err_image")
+            return
+        self.size = image.size()
+        if self.max_size:  # keep enough pixels to cover the screen, not more
+            scale = max(self.max_size.width() / image.width(), self.max_size.height() / image.height())
+            if scale < 1:
+                from PySide6.QtCore import Qt
+                image = image.scaled(round(image.width() * scale), round(image.height() * scale),
+                                     Qt.AspectRatioMode.IgnoreAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+        self.image = image
+        self._succeed()
+
+    def activate(self, sink: QVideoSink, _output: QObject, _fps_cap: int) -> None:
+        self.target = sink
+        sink.setVideoFrame(QVideoFrame(self.image))
+
+    def play(self) -> None:
+        pass
+
+    def pause(self) -> None:
+        pass
+
+    def restart(self) -> None:
+        pass
+
+    def position(self) -> int:
+        return 0
+
+    def release(self) -> None:
+        self._done = True
+        self._timeout.stop()
+        self.target = None
+        self.image = QImage()
+        self.deleteLater()
+
+
 def _keep_aspect():
     from PySide6.QtCore import Qt
     return Qt.AspectRatioMode.KeepAspectRatio
@@ -270,4 +342,6 @@ def _keep_aspect():
 def create_source(path: str, position: int, parent: QObject, gif_max_size: QSize | None) -> Source:
     if os.path.splitext(path)[1].lower() == ".gif":
         return GifSource(path, position, parent, gif_max_size)
+    if path.lower().endswith(IMAGE_EXTENSIONS):
+        return ImageSource(path, position, parent, gif_max_size)
     return VideoSource(path, position, parent)

@@ -50,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from .controller import Controller
+    from .hotkeys import Hotkeys
     from .i18n import install_qt_translator, tr
     from .ui.theme import STYLE, app_icon
     from .ui.window import MainWindow
@@ -91,6 +92,10 @@ def main(argv: list[str] | None = None) -> int:
         window.open_window()
 
     server.newConnection.connect(second_instance)
+    hotkeys = Hotkeys({"P": controller.toggle_pause, "N": controller.next, "M": controller.music.toggle})
+    hotkeys.set_enabled(controller.settings.hotkeys)
+    controller.hotkeys_changed.connect(hotkeys.set_enabled)
+    app.aboutToQuit.connect(lambda: hotkeys.set_enabled(False))
     app.aboutToQuit.connect(controller.shutdown)
     app.commitDataRequest.connect(lambda _: controller.save_position())  # Windows shutdown
     if "--tray" not in argv:
